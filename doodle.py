@@ -110,6 +110,7 @@ class DoodleApp:
         self.root = root
         self.model = model
         self.class_idx = {c: i for i, c in enumerate(class_names)}
+        self.idx_to_class = {v: k for k, v in self.class_idx.items()}
 
         missing = [c for c in CATEGORIES if c not in self.class_idx]
         if missing:
@@ -118,10 +119,10 @@ class DoodleApp:
                 f"Model knows: {class_names}"
             )
 
-        self.queue = CATEGORIES
-        self.queue.reverse()
+        self.index = -1
         self.target = None
         self.revealed = False
+        self.top_predictions = ""
         self.last_pos = None
 
         root.title("Guess the Image")
@@ -132,6 +133,7 @@ class DoodleApp:
 
         self.hint_var = tk.StringVar()
         self.cat_var = tk.StringVar()
+        self.pred_var = tk.StringVar()
 
         ttk.Label(container, textvariable=self.hint_var, font=("Arial", 14)).pack()
 
@@ -151,12 +153,14 @@ class DoodleApp:
         self.bar.grid(row=0, column=0)
 
         ttk.Label(container, textvariable=self.cat_var, font=("Arial", 20)).pack()
+        ttk.Label(container, textvariable=self.pred_var, font=("Arial", 14)).pack(pady=10)
 
         buttons = ttk.Frame(container)
         buttons.pack(pady=20)
         ttk.Button(buttons, text="Clear", command=self.clear).grid(row=0, column=0, padx=4)
         ttk.Button(buttons, text="Reveal", command=self.reveal).grid(row=0, column=1, padx=4)
-        ttk.Button(buttons, text="Next", command=self.next_round).grid(row=0, column=2, padx=4)
+        ttk.Button(buttons, text="Prev", command=self.prev_round).grid(row=0, column=2, padx=4)
+        ttk.Button(buttons, text="Next", command=self.next_round).grid(row=0, column=3, padx=4)
 
         self.next_round()
         self.root.after(UPDATE_MS, self.update_confidence)
@@ -192,16 +196,29 @@ class DoodleApp:
         self.bar["value"] = 0
 
     # --------------------------- game flow ---------------------------------
-    def next_round(self):
-        self.target = self.queue.pop()
+
+    def new_round(self):
+        self.target = CATEGORIES[self.index]
         self.revealed = False
         self.cat_var.set("Category: ?")
         self.hint_var.set("Guess the Category")
+        self.pred_var.set("")
         self.clear()
+
+    def next_round(self):
+        if self.index + 1 < len(CATEGORIES):
+            self.index += 1
+        self.new_round()
+
+    def prev_round(self):
+        if self.index > 0:
+            self.index -= 1
+        self.new_round()
 
     def reveal(self):
         self.revealed = True
         self.cat_var.set(f"Category: {getCategoryName(self.target.upper())}")
+        self.pred_var.set(self.top_predictions)
 
     # --------------------------- model query -------------------------------
     def update_confidence(self):
@@ -210,6 +227,16 @@ class DoodleApp:
             with torch.no_grad():
                 probs = torch.softmax(self.model(x), dim=1)[0]
             p = probs[self.class_idx[self.target]].item() * 100
+            top3_probs, top3_indices = torch.topk(probs, 3)
+            top3 = []
+            for prob, idx in zip(top3_probs, top3_indices):
+                category = self.idx_to_class[idx.item()]
+                percentage = prob.item() * 100
+                top3.append(f"{getCategoryName(category)}: {percentage:.2f}%")
+            self.top_predictions = " ".join(top3)
+            if self.revealed:
+                self.pred_var.set(self.top_predictions)
+
             self.bar["value"] = p
         self.root.after(UPDATE_MS, self.update_confidence)
 
